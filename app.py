@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("COLLECTION_DATA_DIR", Path.home() / ".collection"))
 DB_PATH = DATA_DIR / "collection.sqlite3"
 SHEETS = ("Hors Maiden", "Iron Maiden", "Marillion", "Tee shirts")
+ADDED = "Ajouté le"
 MAX_UPLOAD = 30 * 1024 * 1024
 MAX_UNCOMPRESSED = 150 * 1024 * 1024
 MAX_CELLS = 5_000_000
@@ -182,6 +183,9 @@ def normalize(sheets):
             columns.append("Décennie")
             for r in out:
                 r.append(decade(r[2]))
+        columns.append(ADDED)
+        for r in out:
+            r.append("")
         result[name] = {"columns": columns, "rows": out, "skipped": skipped}
     return result
 
@@ -196,6 +200,29 @@ def connect():
         "collections TEXT NOT NULL, imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
     )
     return db
+
+
+def save_collections(collections):
+    """Enregistre les modifications faites dans l'application (le classeur original reste intact)."""
+    with connect() as db:
+        cur = db.execute("UPDATE imports SET collections = ? WHERE id = 1",
+                         (json.dumps(collections, ensure_ascii=False),))
+        if cur.rowcount != 1:
+            raise ValueError("Importez d'abord un classeur.")
+
+
+def validate_collections(value):
+    if not isinstance(value, dict) or set(value) != set(SHEETS):
+        raise ValueError("Structure de collections invalide.")
+    for name, sheet in value.items():
+        cols, rows = sheet.get("columns"), sheet.get("rows")
+        if not isinstance(cols, list) or not isinstance(rows, list) or not all(isinstance(c, str) for c in cols):
+            raise ValueError("Structure de collections invalide.")
+        for row in rows:
+            if not isinstance(row, list) or len(row) != len(cols) or not all(isinstance(v, str) for v in row):
+                raise ValueError("Ligne invalide dans " + name)
+        sheet["skipped"] = int(sheet.get("skipped", 0))
+    return value
 
 
 def save_import(data, collections):
@@ -232,6 +259,8 @@ class Handler(BaseHTTPRequestHandler):
             "/": (ROOT / "index.html", "text/html"),
             "/app.js": (ROOT / "app.js", "text/javascript"),
             "/style.css": (ROOT / "style.css", "text/css"),
+            "/charts.js": (ROOT / "charts.js", "text/javascript"),
+            "/table.js": (ROOT / "table.js", "text/javascript"),
         }
         if self.path in static_files:
             file, content_type = static_files[self.path]
@@ -252,6 +281,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
+        if self.path == "/api/save":
+            return self.post_save()
         if (not self.valid_host() or self.path != "/api/import" or
                 self.headers.get("Origin") != f"http://127.0.0.1:{self.server.server_port}" or
                 self.headers.get("Content-Type") != "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"):
@@ -271,6 +302,24 @@ class Handler(BaseHTTPRequestHandler):
             }})
         except ValueError as exc:
             self.send_json(400, {"error": str(exc)})
+
+
+def _post_save(self):
+    if (not self.valid_host() or self.headers.get("Origin") != f"http://127.0.0.1:{self.server.server_port}"
+            or self.headers.get("Content-Type") != "application/json"):
+        self.send_error(403)
+        return
+    try:
+        length = int(self.headers.get("Content-Length", "0"))
+        if length <= 0 or length > MAX_UPLOAD:
+            raise ValueError("Taille de requête invalide.")
+        save_collections(validate_collections(json.loads(self.rfile.read(length))))
+        self.send_json(200, {"message": "Modifications enregistrées."})
+    except (ValueError, TypeError, AttributeError) as exc:
+        self.send_json(400, {"error": str(exc)})
+
+
+Handler.post_save = _post_save
 
 
 def main():

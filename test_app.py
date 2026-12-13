@@ -59,6 +59,29 @@ class RealWorkbookTests(unittest.TestCase):
         counts = {n: len(s["rows"]) for n, s in result.items()}
         self.assertEqual(counts, {"Hors Maiden": 4153, "Iron Maiden": 989, "Marillion": 63, "Tee shirts": 263})
         self.assertEqual(result["Hors Maiden"]["rows"][0][3], "1997")
+        for sheet in result.values():
+            self.assertEqual(sheet["columns"][-1], app.ADDED)
+            self.assertTrue(all(len(r) == len(sheet["columns"]) and r[-1] == "" for r in sheet["rows"]))
+
+
+class SaveTests(unittest.TestCase):
+    def collections(self):
+        return {name: {"columns": ["Artiste", "Titre"], "rows": [["A", "B"]], "skipped": 0} for name in app.SHEETS}
+
+    def test_valid_collections_are_accepted(self):
+        self.assertEqual(app.validate_collections(self.collections())["Marillion"]["rows"], [["A", "B"]])
+
+    def test_row_width_mismatch_is_rejected(self):
+        data = self.collections()
+        data["Marillion"]["rows"] = [["seul"]]
+        with self.assertRaises(ValueError):
+            app.validate_collections(data)
+
+    def test_missing_collection_is_rejected(self):
+        data = self.collections()
+        del data["Tee shirts"]
+        with self.assertRaises(ValueError):
+            app.validate_collections(data)
 
 
 if __name__ == "__main__":

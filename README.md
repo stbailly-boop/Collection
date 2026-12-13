@@ -22,7 +22,11 @@ Le classeur original complet est conservé et téléchargeable depuis l'applicat
 
 ## Utilisation
 
-Choisir une collection dans le menu ou cliquer sur un compteur pour afficher les articles correspondants. La recherche partielle est insensible aux accents et à la casse ; elle peut porter sur toutes les colonnes ou sur une colonne précise. Cliquer sur un en-tête pour trier, choisir le nombre de lignes par page, ou exporter **tous les résultats filtrés et triés** en CSV UTF-8 avec séparateur point-virgule. Les valeurs pouvant être interprétées comme des formules par un tableur sont préfixées d'une apostrophe dans le CSV par sécurité. Pour conserver les zéros initiaux, importer les colonnes concernées en tant que texte dans Excel plutôt que d'ouvrir directement le CSV. Le bouton de thème mémorise le choix dans le navigateur.
+Menu latéral rétractable (bouton ☰) : **Accueil** (indicateurs et graphiques cliquables, sélection d'albums, derniers ajouts), **Toutes mes collections**, une page par collection (indicateurs, graphiques et tableau propres), **Statistiques** (choix des collections, de la dimension, du type de graphique, tableau croisé, prix, qualité des données), **Recherche avancée** (critères multiples ET/OU sur plusieurs collections, recherches enregistrées), **Gestion des collections** (ajout, modification, suppression, doublons potentiels) et **Administration** (import XLSX, classeur original, sauvegarde JSON, export CSV, préférences).
+
+Tableaux : tri par colonne (Maj+clic pour un tri multiple), filtres par colonne (`texte`, `>1990`, `<=2000`, `1980..1989`, `=CD`, `vide`), recherche insensible aux accents, déplacement des colonnes par glisser-déposer, redimensionnement, affichage/masquage, colonnes figées, en-têtes fixes, regroupement avec sous-totaux, pagination 25/50/100/250, sélection multiple, modes tableau et galerie, export CSV du résultat filtré. Les préférences d'affichage sont mémorisées dans le navigateur. Les pochettes ne figurent pas dans le classeur : la galerie affiche des vignettes générées (initiales), sans image inventée.
+
+Les modifications faites dans l'application sont enregistrées dans la base locale ; le classeur original reste intact. Les articles ajoutés reçoivent la date du jour (colonne « Ajouté le »).
 
 ## Sauvegarde et maintenance
 
@@ -30,8 +34,7 @@ Les données sont stockées dans `~/.collection/collection.sqlite3` (droits loca
 
 ## Périmètre et limites
 
-Cette version est un socle de lecture et d'import manuel, **pas l'application complète décrite dans le cahier des charges**. Elle ne propose pas encore de synchronisation Google, d'édition ou d'administration, d'authentification multi-utilisateur, de gestion des conflits, de sauvegardes automatiques, de graphiques croisés ou tableaux croisés, d'export XLSX filtré, de galerie ou de pochettes. Les fonctions avancées de tableau et de recherche, les analyses de qualité et les statistiques autres que les comptes par collection restent à développer. Les données sont chargées dans le navigateur ; les performances sur de très grandes collections n'ont pas été validées. La conformité des données et des totaux avec le classeur réel doit être contrôlée après import.
-
+Application locale mono-utilisateur, sans authentification ni synchronisation automatique avec Google Sheets (import manuel du fichier XLSX). Le classeur ne contient ni labels, ni pochettes, ni dates d'acquisition : ces indicateurs ne sont donc pas inventés (les dates n'existent que pour les articles ajoutés dans l'application). Les artistes des tee-shirts ne sont pas comptés dans « Artistes et groupes ». Les graphiques sont dessinés en SVG sans bibliothèque externe. L'export XLSX filtré, l'historique des modifications et les sauvegardes automatiques ne sont pas encore disponibles. Les performances au-delà de quelques dizaines de milliers de lignes n'ont pas été validées.
 
 ## Doublons et éditions
 
