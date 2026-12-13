@@ -156,9 +156,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid_host():
             self.send_error(403)
             return
-        if self.path in ("/", "/app.js", "/style.css"):
-            file = ROOT / ("index.html" if self.path == "/" else self.path[1:])
-            content_type = {"/": "text/html", "/app.js": "text/javascript", "/style.css": "text/css"}[self.path]
+        static_files = {
+            "/": (ROOT / "index.html", "text/html"),
+            "/app.js": (ROOT / "app.js", "text/javascript"),
+            "/style.css": (ROOT / "style.css", "text/css"),
+        }
+        if self.path in static_files:
+            file, content_type = static_files[self.path]
             self.send_data(200, file.read_bytes(), content_type + "; charset=utf-8")
         elif self.path == "/api/collections":
             with connect() as db:
