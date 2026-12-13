@@ -1,0 +1,54 @@
+import io
+import unittest
+import zipfile
+
+import app
+
+
+def workbook(missing=False):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        sheets = app.SHEETS[:-1] if missing else app.SHEETS
+        archive.writestr("xl/workbook.xml", (
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' +
+            "".join(f'<sheet name="{name}" sheetId="{i}" r:id="rId{i}"/>' for i, name in enumerate(sheets, 1)) +
+            "</sheets></workbook>"
+        ))
+        archive.writestr("xl/_rels/workbook.xml.rels", (
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+            "".join(f'<Relationship Id="rId{i}" Target="worksheets/sheet{i}.xml"/>' for i in range(1, len(sheets) + 1)) +
+            "</Relationships>"
+        ))
+        for i in range(1, len(sheets) + 1):
+            archive.writestr(f"xl/worksheets/sheet{i}.xml", (
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+                '<row r="1"><c r="A1" t="inlineStr"><is><t>Artiste</t></is></c>'
+                '<c r="C1" t="inlineStr"><is><t>Référence</t></is></c></row>'
+                '<row r="2"><c r="A2" t="inlineStr"><is><t>Épreuve</t></is></c>'
+                '<c r="C2" t="inlineStr"><is><t>00123</t></is></c></row>'
+                '<row r="3"><c r="A3" s="1"/></row>'
+                '</sheetData></worksheet>'
+            ))
+    return data.getvalue()
+
+
+class WorkbookTests(unittest.TestCase):
+    def test_imports_all_four_sheets_without_losing_sparse_columns(self):
+        result = app.read_workbook(workbook())
+        self.assertEqual(list(result), list(app.SHEETS))
+        for sheet in result.values():
+            self.assertEqual(sheet["columns"], ["Artiste", "", "Référence"])
+            self.assertEqual(sheet["rows"], [["Épreuve", "", "00123"]])
+
+    def test_missing_sheet_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Tee shirts"):
+            app.read_workbook(workbook(missing=True))
+
+    def test_invalid_archive_is_rejected(self):
+        with self.assertRaises(ValueError):
+            app.read_workbook(b"not an xlsx")
+
+
+if __name__ == "__main__":
+    unittest.main()
