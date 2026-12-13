@@ -1,4 +1,5 @@
 import io
+import os
 import unittest
 import zipfile
 
@@ -48,6 +49,16 @@ class WorkbookTests(unittest.TestCase):
     def test_invalid_archive_is_rejected(self):
         with self.assertRaises(ValueError):
             app.read_workbook(b"not an xlsx")
+
+
+class RealWorkbookTests(unittest.TestCase):
+    @unittest.skipUnless(os.path.exists("cds2014-3.xlsx"), "classeur absent")
+    def test_article_counts(self):
+        with open("cds2014-3.xlsx", "rb") as f:
+            result = app.normalize(app.read_workbook(f.read()))
+        counts = {n: len(s["rows"]) for n, s in result.items()}
+        self.assertEqual(counts, {"Hors Maiden": 4153, "Iron Maiden": 989, "Marillion": 63, "Tee shirts": 263})
+        self.assertEqual(result["Hors Maiden"]["rows"][0][3], "1997")
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import io
 import json
 import os
 import posixpath
+import re
 import sqlite3
 import sys
 import zipfile
@@ -114,6 +115,77 @@ def read_workbook(data):
         raise ValueError("Classeur XLSX invalide ou incomplet.") from exc
 
 
+def clean(value):
+    value = str(value).strip()
+    if re.fullmatch(r"-?\d+\.0", value):
+        return value[:-2]
+    return value
+
+
+def decade(year):
+    return f"{year[:3]}0-{year[:3]}9" if re.fullmatch(r"\d{4}", year) else ""
+
+
+# Libellés d'affichage : les en-têtes vides ou manifestement erronés du classeur
+# (« Joe Keery », « Supp. ») sont déduits du contenu des colonnes. Le classeur original reste intact.
+HORS = {1: "Artiste", 2: "Tag prix", 3: "Titre", 4: "Année", 5: "Support", 6: "Style", 7: "Pays",
+        8: "Note", 9: "Commentaire", 10: "Commentaire achat", 11: "Lettre", 12: "Comm2", 13: "Nb", 14: "Prix"}
+IRON = {0: "Artiste", 1: "Titre", 2: "Année", 3: "Support", 4: "Picture disc", 5: "Commentaire",
+        6: "Nb", 7: "Prix", 8: "Commentaire 2"}
+MARILLION = {0: "Artiste", 1: "Titre", 2: "Année", 3: "Support", 4: "Colonne E", 5: "Nb",
+             6: "Colonne G", 7: "Colonne H", 8: "Commentaire"}
+
+
+def normalize(sheets):
+    """Transforme les onglets bruts en articles : retire titres, totaux et lignes vides."""
+    result = {}
+    for name, sheet in sheets.items():
+        raw = sheet["rows"]
+        out, skipped = [], 0
+        if name == "Tee shirts":
+            columns = ["Bloc", "Tee-shirt", "Année", "Nb", "Provenance"]
+            marks = ["Grumpy Mood", "VB", "FHMC", "Autres concerts"]
+            for row in raw:
+                row = row + [""] * (10 - len(row))
+                for block, base in (("Iron Maiden", 0), ("Autres groupes", 3)):
+                    if re.search(r"[^\W\d_]", row[base]):
+                        origin = ", ".join(m for m, v in zip(marks, row[6:10]) if v.strip() and base == 3)
+                        out.append([block, clean(row[base]), clean(row[base + 1]), clean(row[base + 2]), origin])
+                    elif any(str(v).strip() for v in row[base:base + 3]):
+                        skipped += 1
+            out = [[clean(v) for v in r] for r in out]
+        else:
+            if name == "Hors Maiden":
+                labels, art, rows = HORS, 1, raw
+                width = 16
+            elif name == "Iron Maiden":
+                labels, art, rows = IRON, 0, raw
+                width = 9
+            else:
+                labels, art, rows = MARILLION, 0, [sheet["columns"]] + raw
+                width = 9
+            columns = [labels[i] for i in sorted(labels)] if name != "Hors Maiden" else [labels[i] for i in range(1, 15)]
+            first = 1 if name == "Hors Maiden" else 0
+            for row in rows:
+                row = [clean(v) for v in row] + [""] * width
+                keep = row[art] and (name != "Iron Maiden" or row[1])
+                if not keep:
+                    if any(row[:width]):
+                        skipped += 1
+                    continue
+                out.append(row[first:first + len(columns)])
+            year_i = columns.index("Année")
+            columns.append("Décennie")
+            for r in out:
+                r.append(decade(r[year_i]))
+        if name == "Tee shirts":
+            columns.append("Décennie")
+            for r in out:
+                r.append(decade(r[2]))
+        result[name] = {"columns": columns, "rows": out, "skipped": skipped}
+    return result
+
+
 def connect():
     DATA_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     db = sqlite3.connect(DB_PATH)
@@ -192,7 +264,7 @@ class Handler(BaseHTTPRequestHandler):
             data = self.rfile.read(length)
             if len(data) != length:
                 raise ValueError("Le fichier reçu est incomplet.")
-            collections = read_workbook(data)
+            collections = normalize(read_workbook(data))
             save_import(data, collections)
             self.send_json(200, {"message": "Import terminé.", "counts": {
                 name: len(collection["rows"]) for name, collection in collections.items()
@@ -202,6 +274,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--import":
+        data = Path(sys.argv[2]).read_bytes()
+        collections = normalize(read_workbook(data))
+        save_import(data, collections)
+        for name, sheet in collections.items():
+            print(f"{name} : {len(sheet['rows'])} articles ({sheet['skipped']} lignes ignorées : totaux/notes)")
+        return
     port = int(os.environ.get("PORT", "8000"))
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"Collection disponible sur http://127.0.0.1:{server.server_port}", flush=True)

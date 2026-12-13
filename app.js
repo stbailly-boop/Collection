@@ -9,6 +9,9 @@ let sortKey = null;
 let ascending = true;
 let columns = [];
 let rows = [];
+let filters = [];
+let statColumn = "Support";
+const statColumns = ["Support", "Année", "Décennie", "Pays", "Style", "Artiste", "Bloc", "Provenance"];
 
 function fold(value) {
   return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -27,6 +30,7 @@ function selectCollection(name) {
   current = name;
   page = 1;
   sortKey = null;
+  filters = [];
   $("search").value = "";
   render();
 }
@@ -59,10 +63,18 @@ function prepare() {
   }
 }
 
+function columnKey(label) {
+  return columns.find((column) => column.label === label)?.key;
+}
+
+function baseRows(ignore) {
+  return rows.filter((row) => filters.every((f) => f.label === ignore || (row[f.key] || "") === f.value));
+}
+
 function filteredRows() {
   const search = fold($("search").value.trim());
   const selected = $("column").value;
-  const result = rows.filter((row) => !search || (selected
+  const result = baseRows().filter((row) => !search || (selected
     ? fold(row[selected]).includes(search)
     : columns.some((column) => fold(row[column.key]).includes(search))));
   if (sortKey !== null) {
@@ -99,7 +111,69 @@ function renderMetrics() {
   }
 }
 
+function renderFilters() {
+  $("filters").replaceChildren();
+  for (const filter of filters) {
+    $("filters").append(button(`${filter.label} : ${filter.value || "(vide)"} ✕`, () => {
+      filters = filters.filter((f) => f !== filter);
+      page = 1;
+      renderTable();
+    }, "chip"));
+  }
+  if (filters.length) {
+    $("filters").append(button("Tout effacer", () => { filters = []; page = 1; renderTable(); }, "chip clear"));
+  }
+}
+
+function renderStats() {
+  const available = statColumns.filter((label) => columnKey(label));
+  $("stat-column").replaceChildren(...available.map((label) => new Option(label, label)));
+  if (!available.includes(statColumn)) statColumn = available[0];
+  $("stat-column").value = statColumn;
+  $("stats").replaceChildren();
+  if (!statColumn) return;
+  const key = columnKey(statColumn);
+  const counts = new Map();
+  for (const row of baseRows(statColumn)) {
+    const value = row[key] || "";
+    counts.set(value, (counts.get(value) || 0) + 1);
+  }
+  const numeric = statColumn === "Année" || statColumn === "Décennie";
+  const entries = [...counts].sort((a, b) => numeric
+    ? a[0].localeCompare(b[0]) : b[1] - a[1] || a[0].localeCompare(b[0], "fr"));
+  const limit = Number($("stat-limit").value);
+  const max = Math.max(1, ...entries.map((entry) => entry[1]));
+  for (const [value, count] of entries.slice(0, limit || undefined)) {
+    const active = filters.some((f) => f.label === statColumn && f.value === value);
+    const line = button("", () => {
+      filters = filters.filter((f) => f.label !== statColumn);
+      if (!active) filters.push({ label: statColumn, key, value });
+      page = 1;
+      renderTable();
+    }, active ? "bar active" : "bar");
+    const name = document.createElement("span");
+    name.textContent = value || "(non renseigné)";
+    const track = document.createElement("i");
+    const fill = document.createElement("b");
+    fill.style.width = `${(count / max) * 100}%`;
+    track.append(fill);
+    const number = document.createElement("em");
+    number.textContent = count.toLocaleString("fr-FR");
+    line.append(name, track, number);
+    $("stats").append(line);
+  }
+  const current = baseRows();
+  const titleKey = columnKey("Titre") || columnKey("Tee-shirt");
+  const artistKey = columnKey("Artiste");
+  const albums = new Set(current.map((r) => fold(`${artistKey ? r[artistKey] : ""}|${r[titleKey] ?? ""}`).replace(/\s+/g, " ")));
+  const copies = current.reduce((sum, r) => sum + (Number(r[columnKey("Nb")]) || 1), 0);
+  $("stat-summary").textContent = `${current.length.toLocaleString("fr-FR")} article(s) (éditions) · ${albums.size.toLocaleString("fr-FR")} titre(s) distinct(s) · ${copies.toLocaleString("fr-FR")} exemplaire(s). Les doublons de titre sont des éditions différentes et ne sont jamais supprimés.`;
+  $("stat-total").textContent = `${entries.length.toLocaleString("fr-FR")} valeur(s) distincte(s)`;
+}
+
 function renderTable() {
+  renderFilters();
+  renderStats();
   const result = filteredRows();
   const size = Number($("page-size").value);
   const pages = Math.max(1, Math.ceil(result.length / size));
@@ -179,6 +253,8 @@ $("file").addEventListener("change", async (event) => {
   }
 });
 
+$("stat-column").addEventListener("change", (e) => { statColumn = e.target.value; renderTable(); });
+$("stat-limit").addEventListener("change", renderTable);
 $("search").addEventListener("input", () => { page = 1; renderTable(); });
 $("column").addEventListener("change", () => { page = 1; renderTable(); });
 $("page-size").addEventListener("change", () => { page = 1; renderTable(); });

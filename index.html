@@ -31,12 +31,23 @@
     <div class="section-title"><div><p class="eyebrow">EN UN COUP D’ŒIL</p><h2>Votre collection</h2></div><span id="import-date"></span></div>
     <section id="metrics" class="metrics" aria-label="Répartition des collections"></section>
     <section class="panel">
+      <div class="panel-head"><div><p class="eyebrow">STATISTIQUES</p><h2>Répartition</h2></div><span id="stat-total" class="muted"></span></div>
+      <div class="toolbar">
+        <select id="stat-column" aria-label="Répartition par"></select>
+        <select id="stat-limit" aria-label="Nombre de valeurs"><option value="10">Top 10</option><option value="25" selected>Top 25</option><option value="100">Top 100</option><option value="0">Tout</option></select>
+      </div>
+      <p id="stat-summary" class="hint"></p>
+      <p class="hint">Cliquez sur une barre pour filtrer le tableau et recalculer la répartition ; cliquez à nouveau pour retirer le filtre.</p>
+      <div id="stats" class="stats"></div>
+    </section>
+    <section class="panel">
       <div class="panel-head"><div><p class="eyebrow">EXPLORER</p><h2 id="table-title">Tous les articles</h2></div><button id="export" class="secondary" type="button">↓ Exporter en CSV</button></div>
       <div class="toolbar">
         <input id="search" type="search" placeholder="Rechercher dans les colonnes…" aria-label="Rechercher">
         <select id="column" aria-label="Colonne de recherche"><option value="">Toutes les colonnes</option></select>
         <select id="page-size" aria-label="Articles par page"><option>25</option><option>50</option><option>100</option><option>250</option></select>
       </div>
+      <div id="filters" class="filters"></div>
       <div id="empty" class="empty">Importez votre fichier Excel pour découvrir votre collection.<br><small>Les onglets attendus sont Hors Maiden, Iron Maiden, Marillion et Tee shirts.</small></div>
       <div class="table-wrap"><table><thead id="table-head"></thead><tbody id="table-body"></tbody></table></div>
       <div class="pagination"><span id="count"></span><div><button id="previous" class="secondary" type="button">← Précédent</button><span id="page"></span><button id="next" class="secondary" type="button">Suivant →</button></div></div>

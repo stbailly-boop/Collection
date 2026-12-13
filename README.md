@@ -31,3 +31,12 @@ Les données sont stockées dans `~/.collection/collection.sqlite3` (droits loca
 ## Périmètre et limites
 
 Cette version est un socle de lecture et d'import manuel, **pas l'application complète décrite dans le cahier des charges**. Elle ne propose pas encore de synchronisation Google, d'édition ou d'administration, d'authentification multi-utilisateur, de gestion des conflits, de sauvegardes automatiques, de graphiques croisés ou tableaux croisés, d'export XLSX filtré, de galerie ou de pochettes. Les fonctions avancées de tableau et de recherche, les analyses de qualité et les statistiques autres que les comptes par collection restent à développer. Les données sont chargées dans le navigateur ; les performances sur de très grandes collections n'ont pas été validées. La conformité des données et des totaux avec le classeur réel doit être contrôlée après import.
+
+
+## Doublons et éditions
+
+Un même titre présent plusieurs fois correspond à des éditions différentes : l'application ne supprime, ne fusionne et ne déduplique **jamais** les lignes. Les totaux affichent séparément articles (éditions), titres distincts et exemplaires (somme de `Nb`).
+
+## Import du classeur `cds2014-3.xlsx`
+
+`python3 app.py --import cds2014-3.xlsx` importe le classeur en ligne de commande. Les lignes de totaux, de notes et les lignes vides sont écartées (compte rendu affiché) ; l'onglet Marillion, sans en-tête, et l'onglet Tee shirts, présenté en deux listes côte à côte, sont traités spécifiquement. Les libellés de colonnes vides ou erronés (« Joe Keery » pour le support) sont déduits du contenu ; le classeur original reste intact.
