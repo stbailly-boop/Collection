@@ -11,7 +11,8 @@ const SLUG = { "hors-maiden": "Hors Maiden", "iron-maiden": "Iron Maiden", maril
 const ADDED = "Ajouté le";
 const $ = (id) => document.getElementById(id);
 
-const state = { static: false, version: null, cols: {}, rows: [], importedAt: null, nextId: 1, drill: null, tables: {}, saveTimer: null };
+const state = { static: false, version: null, cols: {}, rows: [], importedAt: null, nextId: 1, drill: null, tables: {}, saveTimer: null, admin: false, auth: null };
+const PROTECTED = new Set(["gestion", "administration"]);
 
 // ---------- données ----------
 function loadData(payload) {
@@ -70,6 +71,7 @@ function scheduleSave() {
     try {
       const res = await fetch("api/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(serialize()) });
       const body = await res.json();
+      if (res.status === 401) return expireSession();
       if (!res.ok) throw new Error(body.error);
       setStatus("Modifications enregistrées.");
     } catch (e) {
@@ -476,6 +478,66 @@ function pageGestion() {
       h("button", { type: "button", class: "secondary", onclick: () => { const ids = new Set(dups.flat().map((r) => r.id)); openDrill("Doublons potentiels — " + gestionCol, (r) => ids.has(r.id)); } }, "Afficher ces doublons")));
 }
 
+// ----- authentification -----
+const hexToBytes = (hex) => new Uint8Array(hex.match(/../g).map((b) => parseInt(b, 16)));
+
+async function checkStaticPassword(password) {
+  const { salt, hash, iterations } = state.auth;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: new TextEncoder().encode(salt), iterations }, key, 256));
+  const expected = hexToBytes(hash);
+  let diff = bits.length ^ expected.length;
+  bits.forEach((b, i) => { diff |= b ^ expected[i]; });
+  return diff === 0;
+}
+
+async function login(password) {
+  if (state.static) {
+    if (!(await checkStaticPassword(password))) throw new Error("Mot de passe incorrect.");
+    sessionStorage.setItem("adminUnlocked", state.version);
+  } else {
+    const res = await fetch("api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }) });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error);
+  }
+  state.admin = true;
+}
+
+async function logout() {
+  if (state.static) sessionStorage.removeItem("adminUnlocked");
+  else await fetch("api/logout", { method: "POST" });
+  state.admin = false;
+  location.hash = "#/accueil";
+  render();
+}
+
+function expireSession() {
+  state.admin = false;
+  setStatus("Session expirée : reconnectez-vous.", true);
+  render();
+}
+
+function loginView() {
+  if (state.static && !state.auth) {
+    return panel("Accès restreint", "AUTHENTIFICATION", h("p", {}, "Cette section est désactivée sur le site public : aucun mot de passe administrateur n'a été configuré lors de la publication."));
+  }
+  const input = h("input", { type: "password", autocomplete: "current-password", required: true, "aria-label": "Mot de passe" });
+  const error = h("p", { class: "hint", role: "alert" });
+  const form = h("form", { class: "toolbar", onsubmit: async (e) => {
+    e.preventDefault();
+    error.textContent = "";
+    try {
+      await login(input.value);
+      render();
+    } catch (err) {
+      error.textContent = err.message;
+      input.select();
+    }
+  } }, input, h("button", { type: "submit", class: "button" }, "Se connecter"));
+  return panel("Accès restreint", "AUTHENTIFICATION",
+    h("p", {}, "Cette section est réservée à l'administrateur. Saisissez le mot de passe pour continuer."), form, error);
+}
+
 // ----- administration -----
 async function importFile(file) {
   if (!file) return;
@@ -484,6 +546,7 @@ async function importFile(file) {
   try {
     const res = await fetch("api/import", { method: "POST", headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }, body: file });
     const body = await res.json();
+    if (res.status === 401) return expireSession();
     if (!res.ok) throw new Error(body.error);
     await boot();
     setStatus("Import terminé.");
@@ -498,6 +561,7 @@ function pageAdmin() {
     panel("Données", "ADMINISTRATION",
       h("p", {}, `Source : ${state.importedAt || "aucune"}. ${nf(state.rows.length)} articles en base.`),
       h("div", { class: "toolbar" },
+        h("button", { type: "button", class: "secondary", onclick: logout }, "⎋ Se déconnecter"),
         h("button", { type: "button", class: "button", onclick: refreshFromWorkbook }, "↻ Mettre à jour depuis cds2014-3.xlsx"),
         state.static ? null : h("button", { type: "button", class: "secondary", onclick: () => file.click() }, "Importer un autre fichier XLSX"), file,
         h("a", { class: "secondary button-link", href: state.static ? "cds2014-3.xlsx" : "api/source", download: state.static ? "cds2014-3.xlsx" : "classeur-original.xlsx" }, "↓ Classeur original"),
@@ -521,6 +585,10 @@ function render() {
   $("page-title").textContent = route === "liste" ? "Liste détaillée" : entry ? entry[1] : "Accueil";
   for (const a of document.querySelectorAll("#navigation a")) a.classList.toggle("active", a.getAttribute("href") === "#/" + route);
   const view = $("view");
+  if (PROTECTED.has(route) && !state.admin) {
+    view.replaceChildren(loginView());
+    return;
+  }
   if (!state.rows.length && route !== "administration") {
     view.replaceChildren(h("div", { class: "empty" }, "Aucune donnée. Importez votre fichier Excel depuis ", h("a", { href: "#/administration" }, "l'Administration"), "."));
     return;
@@ -536,11 +604,18 @@ async function boot() {
     if (res.ok && (res.headers.get("content-type") || "").includes("json")) payload = await res.json();
   } catch { /* pas de serveur local : site statique */ }
   state.static = !payload;
+  state.admin = false;
+  state.auth = null;
+  if (!state.static) {
+    try { state.admin = (await (await fetch("api/session")).json()).admin; } catch { /* non authentifié */ }
+  }
   if (state.static) {
     const res = await fetch("data.json", { cache: "no-cache" });
     if (!res.ok) throw new Error("data.json introuvable");
     payload = await res.json();
     state.version = payload.version;
+    state.auth = payload.auth || null;
+    state.admin = !!state.auth && sessionStorage.getItem("adminUnlocked") === payload.version;
     const edits = JSON.parse(localStorage.getItem("edits") || "null");
     if (edits && edits.version === payload.version) payload = { ...payload, collections: edits.collections };
     else if (edits) {
@@ -565,6 +640,7 @@ async function refreshFromWorkbook() {
     }
     const res = await fetch("api/refresh", { method: "POST" });
     const body = await res.json();
+    if (res.status === 401) return expireSession();
     if (!res.ok) throw new Error(body.error);
     await boot();
     setStatus("Données mises à jour : " + Object.entries(body.counts).map(([n, c]) => `${n} ${c}`).join(", ") + ".");

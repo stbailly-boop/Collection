@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Serveur local de consultation d'une collection importée depuis Excel."""
 
+import hashlib
+import hmac
 import io
 import json
 import os
 import posixpath
 import re
+import secrets
 import sqlite3
 import sys
+import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -19,11 +23,50 @@ DB_PATH = DATA_DIR / "collection.sqlite3"
 SHEETS = ("Hors Maiden", "Iron Maiden", "Marillion", "Tee shirts")
 ADDED = "Ajouté le"
 SOURCE_NAME = "cds2014-3.xlsx"
+AUTH = None
 MAX_UPLOAD = 30 * 1024 * 1024
 MAX_UNCOMPRESSED = 150 * 1024 * 1024
 MAX_CELLS = 5_000_000
 NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+
+
+# ---------- authentification de l'administration ----------
+PBKDF2_ITER = 200_000
+SESSIONS = {}
+FAILS = {"count": 0, "until": 0.0}
+SESSION_TTL = 8 * 3600
+
+
+def hash_password(password, salt=None):
+    salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), PBKDF2_ITER).hex()
+    return {"salt": salt, "hash": digest, "iterations": PBKDF2_ITER}
+
+
+def load_auth():
+    """Mot de passe : variable COLLECTION_ADMIN_PASSWORD, sinon fichier admin.json (créé au premier lancement)."""
+    env = os.environ.get("COLLECTION_ADMIN_PASSWORD")
+    if env:
+        return hash_password(env)
+    path = DATA_DIR / "admin.json"
+    if path.is_file():
+        return json.loads(path.read_text(encoding="utf-8"))
+    return None
+
+
+def set_password(password):
+    DATA_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = DATA_DIR / "admin.json"
+    path.write_text(json.dumps(hash_password(password)), encoding="utf-8")
+    os.chmod(path, 0o600)
+
+
+def check_password(auth, password):
+    if not auth:
+        return False
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), auth["salt"].encode(), auth.get("iterations", PBKDF2_ITER)).hex()
+    return hmac.compare_digest(digest, auth["hash"])
 
 
 def xml_file(archive, name):
@@ -228,10 +271,13 @@ def validate_collections(value):
 
 def build_payload(path):
     """Données du site statique (GitHub Pages) générées depuis le classeur."""
-    import hashlib
     data = Path(path).read_bytes()
-    return {"collections": normalize(read_workbook(data)), "version": hashlib.sha256(data).hexdigest()[:12],
-            "importedAt": "classeur " + SOURCE_NAME}
+    payload = {"collections": normalize(read_workbook(data)), "version": hashlib.sha256(data).hexdigest()[:12],
+               "importedAt": "classeur " + SOURCE_NAME}
+    password = os.environ.get("ADMIN_PASSWORD")
+    if password:
+        payload["auth"] = hash_password(password)
+    return payload
 
 
 def save_import(data, collections):
@@ -247,8 +293,10 @@ class Handler(BaseHTTPRequestHandler):
     def valid_host(self):
         return self.headers.get("Host", "") == f"127.0.0.1:{self.server.server_port}"
 
-    def send_data(self, status, data, content_type):
+    def send_data(self, status, data, content_type, headers=()):
         self.send_response(status)
+        for name, value in headers:
+            self.send_header(name, value)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
@@ -257,8 +305,63 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def send_json(self, status, value):
-        self.send_data(status, json.dumps(value, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+    def send_json(self, status, value, headers=()):
+        self.send_data(status, json.dumps(value, ensure_ascii=False).encode(), "application/json; charset=utf-8", headers)
+
+    def session_token(self):
+        for part in self.headers.get("Cookie", "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == "session":
+                return value
+        return None
+
+    def is_admin(self):
+        token = self.session_token()
+        expires = SESSIONS.get(token)
+        if expires and expires > time.time():
+            return True
+        SESSIONS.pop(token, None)
+        return False
+
+    def require_admin(self):
+        """Écritures réservées à l'administrateur authentifié (cookie de session + même origine)."""
+        if (not self.valid_host() or self.headers.get("Origin") != f"http://127.0.0.1:{self.server.server_port}"):
+            self.send_error(403)
+            return False
+        if not self.is_admin():
+            self.send_json(401, {"error": "Authentification requise."})
+            return False
+        return True
+
+    def post_login(self):
+        if not self.valid_host() or self.headers.get("Origin") != f"http://127.0.0.1:{self.server.server_port}":
+            self.send_error(403)
+            return
+        if time.time() < FAILS["until"]:
+            self.send_json(429, {"error": "Trop de tentatives, réessayez dans quelques instants."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 4096:
+                raise ValueError
+            password = str(json.loads(self.rfile.read(length)).get("password", ""))
+        except (ValueError, AttributeError):
+            self.send_json(400, {"error": "Requête invalide."})
+            return
+        if check_password(AUTH, password):
+            FAILS["count"] = 0
+            token = secrets.token_urlsafe(32)
+            SESSIONS[token] = time.time() + SESSION_TTL
+            cookie = f"session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}"
+            self.send_json(200, {"admin": True}, [("Set-Cookie", cookie)])
+        else:
+            FAILS["count"] += 1
+            FAILS["until"] = time.time() + min(2 ** FAILS["count"], 60)
+            self.send_json(401, {"error": "Mot de passe incorrect."})
+
+    def post_logout(self):
+        SESSIONS.pop(self.session_token(), None)
+        self.send_json(200, {"admin": False}, [("Set-Cookie", "session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")])
 
     def do_GET(self):
         if not self.valid_host():
@@ -279,7 +382,12 @@ class Handler(BaseHTTPRequestHandler):
                 row = db.execute("SELECT collections, imported_at FROM imports WHERE id = 1").fetchone()
             self.send_json(200, {"collections": json.loads(row[0]), "importedAt": row[1]} if row else
                            {"collections": {}, "importedAt": None})
+        elif self.path == "/api/session":
+            self.send_json(200, {"admin": self.is_admin(), "configured": AUTH is not None})
         elif self.path == "/api/source":
+            if not self.is_admin():
+                self.send_json(401, {"error": "Authentification requise."})
+                return
             with connect() as db:
                 row = db.execute("SELECT workbook FROM imports WHERE id = 1").fetchone()
             if row:
@@ -290,6 +398,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
+        if self.path == "/api/login":
+            return self.post_login()
+        if self.path == "/api/logout":
+            return self.post_logout()
+        if self.path in ("/api/save", "/api/refresh", "/api/import") and not self.require_admin():
+            return
         if self.path == "/api/save":
             return self.post_save()
         if self.path == "/api/refresh":
@@ -367,6 +481,22 @@ def main():
         for name, sheet in collections.items():
             print(f"{name} : {len(sheet['rows'])} articles ({sheet['skipped']} lignes ignorées : totaux/notes)")
         return
+    global AUTH
+    if len(sys.argv) >= 2 and sys.argv[1] == "--set-password":
+        import getpass
+        password = sys.argv[2] if len(sys.argv) > 2 else getpass.getpass("Nouveau mot de passe administrateur : ")
+        if len(password) < 8:
+            sys.exit("Le mot de passe doit contenir au moins 8 caractères.")
+        set_password(password)
+        print("Mot de passe enregistré.")
+        return
+    AUTH = load_auth()
+    if AUTH is None:
+        password = secrets.token_urlsafe(9)
+        set_password(password)
+        AUTH = load_auth()
+        print(f"Premier lancement — mot de passe administrateur généré : {password}\n"
+              "(changez-le avec : python3 app.py --set-password)", flush=True)
     port = int(os.environ.get("PORT", "8000"))
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"Collection disponible sur http://127.0.0.1:{server.server_port}", flush=True)

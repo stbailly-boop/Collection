@@ -26,6 +26,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Régénérer les données depuis cds2014-3.xlsx
+        env:
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
         run: |
           python3 -m unittest -v test_app.py
           mkdir _site

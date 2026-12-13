@@ -28,6 +28,13 @@ Tableaux : tri par colonne (Maj+clic pour un tri multiple), filtres par colonne 
 
 Les modifications faites dans l'application sont enregistrées dans la base locale ; le classeur original reste intact. Les articles ajoutés reçoivent la date du jour (colonne « Ajouté le »).
 
+## Authentification (Gestion et Administration)
+
+Les pages **Gestion des collections** et **Administration** demandent un mot de passe.
+
+- **En local** : au premier lancement, un mot de passe est généré et affiché dans le terminal (haché dans `~/.collection/admin.json`). Pour le changer : `python3 app.py --set-password`, ou variable `COLLECTION_ADMIN_PASSWORD`. Les écritures (`/api/save`, `/api/refresh`, `/api/import`, `/api/source`) sont refusées (401) sans session ; cookie `HttpOnly`/`SameSite=Strict`, expiration 8 h, ralentissement après échecs.
+- **Sur GitHub Pages** : site statique, donc pas de vraie authentification serveur. Définissez le secret de dépôt `ADMIN_PASSWORD` (Settings → Secrets and variables → Actions) ; son empreinte PBKDF2 est publiée dans `data.json` et vérifiée dans le navigateur. Sans secret, ces pages sont désactivées. Ce verrou protège l'interface mais pas les données : `data.json` et `cds2014-3.xlsx` restent publics tant que le dépôt l'est.
+
 ## Mise à jour des données depuis `cds2014-3.xlsx`
 
 - **En local** : remplacez `cds2014-3.xlsx`, puis **Administration → ↻ Mettre à jour depuis cds2014-3.xlsx** (ou `python3 app.py --import cds2014-3.xlsx`). Toutes les données, y compris les modifications faites dans l'application, sont remplacées.

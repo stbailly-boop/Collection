@@ -94,3 +94,53 @@ class StaticExportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AuthTests(unittest.TestCase):
+    def test_writes_require_login(self):
+        import json
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+        app.AUTH = app.hash_password("secret-123")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}"
+
+        def post(path, body, cookie=None):
+            headers = {"Content-Type": "application/json", "Origin": base}
+            if cookie:
+                headers["Cookie"] = cookie
+            req = urllib.request.Request(base + path, json.dumps(body).encode(), headers)
+            try:
+                return urllib.request.urlopen(req)
+            except urllib.error.HTTPError as exc:
+                return exc
+        try:
+            self.assertEqual(post("/api/refresh", {}).code, 401)
+            app.FAILS["until"] = 0
+            self.assertEqual(post("/api/login", {"password": "faux"}).code, 401)
+            app.FAILS["until"] = 0
+            res = post("/api/login", {"password": "secret-123"})
+            self.assertEqual(res.status, 200)
+            cookie = res.headers["Set-Cookie"].split(";")[0]
+            self.assertIn("HttpOnly", res.headers["Set-Cookie"])
+            self.assertNotEqual(post("/api/save", {}, cookie).code, 401)
+        finally:
+            server.shutdown()
+            app.AUTH = None
+            app.SESSIONS.clear()
+            app.FAILS.update(count=0, until=0.0)
+
+
+class StaticAuthTests(unittest.TestCase):
+    def test_payload_has_hash_only_when_password_set(self):
+        os.environ["ADMIN_PASSWORD"] = "secret-123"
+        try:
+            auth = app.build_payload(app.ROOT / app.SOURCE_NAME)["auth"]
+        finally:
+            del os.environ["ADMIN_PASSWORD"]
+        self.assertNotIn("secret-123", str(auth))
+        self.assertTrue(app.check_password(auth, "secret-123"))
+        self.assertFalse(app.check_password(auth, "autre"))
