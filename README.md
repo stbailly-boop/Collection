@@ -28,6 +28,15 @@ Tableaux : tri par colonne (Maj+clic pour un tri multiple), filtres par colonne 
 
 Les modifications faites dans l'application sont enregistrées dans la base locale ; le classeur original reste intact. Les articles ajoutés reçoivent la date du jour (colonne « Ajouté le »).
 
+## Mise à jour des données depuis `cds2014-3.xlsx`
+
+- **En local** : remplacez `cds2014-3.xlsx`, puis **Administration → ↻ Mettre à jour depuis cds2014-3.xlsx** (ou `python3 app.py --import cds2014-3.xlsx`). Toutes les données, y compris les modifications faites dans l'application, sont remplacées.
+- **En ligne** : remplacez `cds2014-3.xlsx` sur la branche `main` ; le workflow `.github/workflows/pages.yml` exécute les tests, régénère `data.json` (`python3 app.py --export-static data.json`) et republie le site. Sur le site publié, les modifications sont stockées uniquement dans le navigateur du visiteur ; après une mise à jour du classeur, elles sont mises de côté (téléchargeables dans l'Administration) et les données du classeur sont réaffichées.
+
+## Mise en ligne (GitHub Pages)
+
+Le site est servi en statique à partir de `data.json`, sans serveur Python. Réglage : Settings → Pages → Source : **GitHub Actions**. Le dépôt étant public, les données du classeur le sont aussi.
+
 ## Sauvegarde et maintenance
 
 Les données sont stockées dans `~/.collection/collection.sqlite3` (droits locaux restreints). Arrêter l'application avant de sauvegarder ou restaurer ce fichier. Un autre emplacement peut être défini avec `COLLECTION_DATA_DIR`. Télécharger également le classeur source avant un nouvel import pour conserver l'ancienne version. Pour vérifier le code : `python3 -m unittest -v test_app.py`.

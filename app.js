@@ -11,7 +11,7 @@ const SLUG = { "hors-maiden": "Hors Maiden", "iron-maiden": "Iron Maiden", maril
 const ADDED = "Ajouté le";
 const $ = (id) => document.getElementById(id);
 
-const state = { cols: {}, rows: [], importedAt: null, nextId: 1, drill: null, tables: {}, saveTimer: null };
+const state = { static: false, version: null, cols: {}, rows: [], importedAt: null, nextId: 1, drill: null, tables: {}, saveTimer: null };
 
 // ---------- données ----------
 function loadData(payload) {
@@ -58,8 +58,17 @@ function scheduleSave() {
   clearTimeout(state.saveTimer);
   setStatus("Enregistrement…");
   state.saveTimer = setTimeout(async () => {
+    if (state.static) {
+      try {
+        localStorage.setItem("edits", JSON.stringify({ version: state.version, collections: serialize() }));
+        setStatus("Modifications enregistrées dans ce navigateur.");
+      } catch (e) {
+        setStatus("Enregistrement impossible : " + e.message, true);
+      }
+      return;
+    }
     try {
-      const res = await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(serialize()) });
+      const res = await fetch("api/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(serialize()) });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error);
       setStatus("Modifications enregistrées.");
@@ -473,7 +482,7 @@ async function importFile(file) {
   if (!confirm("Remplacer toutes les données actuelles (y compris vos modifications) par ce classeur ?")) return;
   setStatus("Import en cours…");
   try {
-    const res = await fetch("/api/import", { method: "POST", headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }, body: file });
+    const res = await fetch("api/import", { method: "POST", headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }, body: file });
     const body = await res.json();
     if (!res.ok) throw new Error(body.error);
     await boot();
@@ -487,12 +496,17 @@ function pageAdmin() {
   const file = h("input", { type: "file", accept: ".xlsx", hidden: true, onchange: (e) => importFile(e.target.files[0]) });
   return h("div", {},
     panel("Données", "ADMINISTRATION",
-      h("p", {}, `Dernier import : ${state.importedAt || "aucun"}. ${nf(state.rows.length)} articles en base.`),
+      h("p", {}, `Source : ${state.importedAt || "aucune"}. ${nf(state.rows.length)} articles en base.`),
       h("div", { class: "toolbar" },
-        h("button", { type: "button", class: "button", onclick: () => file.click() }, "Importer un fichier XLSX"), file,
-        h("a", { class: "secondary button-link", href: "/api/source", download: "classeur-original.xlsx" }, "↓ Classeur original"),
+        h("button", { type: "button", class: "button", onclick: refreshFromWorkbook }, "↻ Mettre à jour depuis cds2014-3.xlsx"),
+        state.static ? null : h("button", { type: "button", class: "secondary", onclick: () => file.click() }, "Importer un autre fichier XLSX"), file,
+        h("a", { class: "secondary button-link", href: state.static ? "cds2014-3.xlsx" : "api/source", download: state.static ? "cds2014-3.xlsx" : "classeur-original.xlsx" }, "↓ Classeur original"),
         h("button", { type: "button", class: "secondary", onclick: () => download("collection-sauvegarde.json", JSON.stringify(serialize(), null, 1), "application/json") }, "↓ Sauvegarde JSON"),
+        localStorage.getItem("editsBackup") ? h("button", { type: "button", class: "secondary", onclick: () => download("anciennes-modifications.json", localStorage.getItem("editsBackup"), "application/json") }, "↓ Anciennes modifications locales") : null,
         h("button", { type: "button", class: "secondary", onclick: () => exportCsv("toutes-collections.csv", ["Collection", ...allColumns()], getRows()) }, "↓ Export CSV complet")),
+      h("p", { class: "hint" }, state.static
+        ? "Site en ligne : pour publier de nouvelles données, remplacez cds2014-3.xlsx dans le dépôt GitHub ; le site se régénère automatiquement. Ici, vos modifications sont stockées uniquement dans ce navigateur."
+        : "« Mettre à jour » relit cds2014-3.xlsx situé à côté de l'application (remplacez le fichier puis cliquez). Vous pouvez aussi importer un autre fichier."),
       h("p", { class: "hint" }, "Procédure Google Sheets : Fichier → Télécharger → Microsoft Excel (.xlsx), puis importez le fichier ici. Aucun identifiant Google n'est demandé ni transmis.")),
     panel("Préférences", "AFFICHAGE", h("div", { class: "toolbar" },
       h("button", { type: "button", class: "secondary", onclick: () => { for (const k of Object.keys(localStorage)) if (k.startsWith("prefs:")) localStorage.removeItem(k); state.tables = {}; setStatus("Préférences d'affichage réinitialisées."); } }, "Réinitialiser les préférences des tableaux"))),
@@ -516,9 +530,47 @@ function render() {
 }
 
 async function boot() {
-  const res = await fetch("/api/collections");
-  loadData(await res.json());
+  let payload = null;
+  try {
+    const res = await fetch("api/collections");
+    if (res.ok && (res.headers.get("content-type") || "").includes("json")) payload = await res.json();
+  } catch { /* pas de serveur local : site statique */ }
+  state.static = !payload;
+  if (state.static) {
+    const res = await fetch("data.json", { cache: "no-cache" });
+    if (!res.ok) throw new Error("data.json introuvable");
+    payload = await res.json();
+    state.version = payload.version;
+    const edits = JSON.parse(localStorage.getItem("edits") || "null");
+    if (edits && edits.version === payload.version) payload = { ...payload, collections: edits.collections };
+    else if (edits) {
+      localStorage.setItem("editsBackup", JSON.stringify(edits));
+      localStorage.removeItem("edits");
+      setStatus("Le classeur a été mis à jour : vos modifications locales précédentes ont été conservées dans une sauvegarde du navigateur (Administration → sauvegarde).");
+    }
+  }
+  loadData(payload);
   render();
+}
+
+async function refreshFromWorkbook() {
+  if (!confirm("Mettre à jour toutes les données depuis cds2014-3.xlsx ? Vos modifications faites dans l'application seront remplacées.")) return;
+  setStatus("Mise à jour en cours…");
+  try {
+    if (state.static) {
+      localStorage.removeItem("edits");
+      await boot();
+      setStatus("Données rechargées depuis la dernière version publiée du classeur.");
+      return;
+    }
+    const res = await fetch("api/refresh", { method: "POST" });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error);
+    await boot();
+    setStatus("Données mises à jour : " + Object.entries(body.counts).map(([n, c]) => `${n} ${c}`).join(", ") + ".");
+  } catch (e) {
+    setStatus("Mise à jour impossible : " + e.message, true);
+  }
 }
 
 function init() {

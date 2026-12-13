@@ -18,6 +18,7 @@ DATA_DIR = Path(os.environ.get("COLLECTION_DATA_DIR", Path.home() / ".collection
 DB_PATH = DATA_DIR / "collection.sqlite3"
 SHEETS = ("Hors Maiden", "Iron Maiden", "Marillion", "Tee shirts")
 ADDED = "Ajouté le"
+SOURCE_NAME = "cds2014-3.xlsx"
 MAX_UPLOAD = 30 * 1024 * 1024
 MAX_UNCOMPRESSED = 150 * 1024 * 1024
 MAX_CELLS = 5_000_000
@@ -225,6 +226,14 @@ def validate_collections(value):
     return value
 
 
+def build_payload(path):
+    """Données du site statique (GitHub Pages) générées depuis le classeur."""
+    import hashlib
+    data = Path(path).read_bytes()
+    return {"collections": normalize(read_workbook(data)), "version": hashlib.sha256(data).hexdigest()[:12],
+            "importedAt": "classeur " + SOURCE_NAME}
+
+
 def save_import(data, collections):
     with connect() as db:
         db.execute(
@@ -283,6 +292,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/api/save":
             return self.post_save()
+        if self.path == "/api/refresh":
+            return self.post_refresh()
         if (not self.valid_host() or self.path != "/api/import" or
                 self.headers.get("Origin") != f"http://127.0.0.1:{self.server.server_port}" or
                 self.headers.get("Content-Type") != "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"):
@@ -322,7 +333,33 @@ def _post_save(self):
 Handler.post_save = _post_save
 
 
+def _post_refresh(self):
+    """Réimporte cds2014-3.xlsx (présent à côté de l'application) et remplace toutes les données."""
+    if not self.valid_host() or self.headers.get("Origin") != f"http://127.0.0.1:{self.server.server_port}":
+        self.send_error(403)
+        return
+    try:
+        source = ROOT / SOURCE_NAME
+        if not source.is_file():
+            raise ValueError(f"Fichier {SOURCE_NAME} introuvable à côté de l'application.")
+        data = source.read_bytes()
+        collections = normalize(read_workbook(data))
+        save_import(data, collections)
+        self.send_json(200, {"message": "Données mises à jour.", "counts": {n: len(c["rows"]) for n, c in collections.items()}})
+    except ValueError as exc:
+        self.send_json(400, {"error": str(exc)})
+
+
+Handler.post_refresh = _post_refresh
+
+
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "--export-static":
+        out = Path(sys.argv[2] if len(sys.argv) > 2 else "data.json")
+        payload = build_payload(ROOT / SOURCE_NAME)
+        out.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        print(f"{out} généré : " + ", ".join(f"{n} {len(c['rows'])}" for n, c in payload["collections"].items()))
+        return
     if len(sys.argv) == 3 and sys.argv[1] == "--import":
         data = Path(sys.argv[2]).read_bytes()
         collections = normalize(read_workbook(data))

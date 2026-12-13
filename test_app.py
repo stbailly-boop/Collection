@@ -84,5 +84,13 @@ class SaveTests(unittest.TestCase):
             app.validate_collections(data)
 
 
+class StaticExportTests(unittest.TestCase):
+    @unittest.skipUnless(os.path.exists("cds2014-3.xlsx"), "classeur absent")
+    def test_static_payload(self):
+        payload = app.build_payload("cds2014-3.xlsx")
+        self.assertEqual(len(payload["collections"]["Iron Maiden"]["rows"]), 989)
+        self.assertEqual(len(payload["version"]), 12)
+
+
 if __name__ == "__main__":
     unittest.main()
